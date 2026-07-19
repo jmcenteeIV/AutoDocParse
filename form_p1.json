@@ -1,0 +1,401 @@
+{
+  "doc_type": "generic",
+  "model_used": "diva-0.4",
+  "extraction": {
+    "fields": [
+      {
+        "name": "PatientName",
+        "value": "Sylvia Johnson",
+        "page": 1,
+        "bbox": {
+          "left": 0.175,
+          "top": 0.138,
+          "right": 0.347,
+          "bottom": 0.156
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Sex",
+        "value": "F",
+        "page": 1,
+        "bbox": {
+          "left": 0.575,
+          "top": 0.139,
+          "right": 0.6,
+          "bottom": 0.155
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Age",
+        "value": "4",
+        "page": 1,
+        "bbox": {
+          "left": 0.645,
+          "top": 0.138,
+          "right": 0.665,
+          "bottom": 0.155
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "DateOfBirth",
+        "value": "4/20/2022",
+        "page": 1,
+        "bbox": {
+          "left": 0.795,
+          "top": 0.138,
+          "right": 0.925,
+          "bottom": 0.156
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "PatientAddress",
+        "value": "5678 Takeback Ave Knoxville TN 37920",
+        "page": 1,
+        "bbox": {
+          "left": 0.18,
+          "top": 0.178,
+          "right": 0.925,
+          "bottom": 0.2
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "SchoolPatientIsCurrentlyAttending",
+        "value": "Farmingdale PreK",
+        "page": 1,
+        "bbox": {
+          "left": 0.385,
+          "top": 0.218,
+          "right": 0.54,
+          "bottom": 0.235
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Grade",
+        "value": "PreK",
+        "page": 1,
+        "bbox": {
+          "left": 0.815,
+          "top": 0.218,
+          "right": 0.87,
+          "bottom": 0.235
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "WhoReferredYouHere",
+        "value": "Dr. Hibbard",
+        "page": 1,
+        "bbox": {
+          "left": 0.34,
+          "top": 0.238,
+          "right": 0.475,
+          "bottom": 0.255
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "ParentName",
+        "value": "Catherine Johnson",
+        "page": 1,
+        "bbox": {
+          "left": 0.19,
+          "top": 0.305,
+          "right": 0.385,
+          "bottom": 0.325
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "BestContactPhone",
+        "value": "555-212-4321",
+        "page": 1,
+        "bbox": {
+          "left": 0.76,
+          "top": 0.308,
+          "right": 0.915,
+          "bottom": 0.325
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Parent1Email",
+        "value": "cj@gmail.com",
+        "page": 1,
+        "bbox": {
+          "left": 0.2,
+          "top": 0.33,
+          "right": 0.365,
+          "bottom": 0.348
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "InsuranceCo",
+        "value": "Cred Corp",
+        "page": 1,
+        "bbox": {
+          "left": 0.27,
+          "top": 0.395,
+          "right": 0.42,
+          "bottom": 0.412
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "InsuranceCoAddress",
+        "value": "121 Park Ave New York NY 10221",
+        "page": 1,
+        "bbox": {
+          "left": 0.275,
+          "top": 0.415,
+          "right": 0.645,
+          "bottom": 0.432
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "InsuranceCoPhone",
+        "value": "877-365-4141",
+        "page": 1,
+        "bbox": {
+          "left": 0.27,
+          "top": 0.435,
+          "right": 0.425,
+          "bottom": 0.452
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "NameOfInsured",
+        "value": "Catherine Johnson",
+        "page": 1,
+        "bbox": {
+          "left": 0.225,
+          "top": 0.455,
+          "right": 0.41,
+          "bottom": 0.472
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "RelationshipToPatient",
+        "value": "Mother",
+        "page": 1,
+        "bbox": {
+          "left": 0.725,
+          "top": 0.455,
+          "right": 0.785,
+          "bottom": 0.472
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Employer",
+        "value": "Home Corp.",
+        "page": 1,
+        "bbox": {
+          "left": 0.195,
+          "top": 0.475,
+          "right": 0.325,
+          "bottom": 0.492
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "InsuredAddress",
+        "value": "5678 Takeback Ave",
+        "page": 1,
+        "bbox": {
+          "left": 0.665,
+          "top": 0.475,
+          "right": 0.845,
+          "bottom": 0.492
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "InsuredSSN",
+        "value": "415-77-5907",
+        "page": 1,
+        "bbox": {
+          "left": 0.185,
+          "top": 0.495,
+          "right": 0.375,
+          "bottom": 0.512
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "PolicyNumber",
+        "value": "10012795",
+        "page": 1,
+        "bbox": {
+          "left": 0.505,
+          "top": 0.495,
+          "right": 0.615,
+          "bottom": 0.512
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "GroupNumber",
+        "value": "M61392",
+        "page": 1,
+        "bbox": {
+          "left": 0.805,
+          "top": 0.495,
+          "right": 0.885,
+          "bottom": 0.512
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "Allergies",
+        "value": "Peanuts",
+        "page": 1,
+        "bbox": {
+          "left": 0.19,
+          "top": 0.698,
+          "right": 0.26,
+          "bottom": 0.715
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "CurrentMedications",
+        "value": "Placebo 200mg/day",
+        "page": 1,
+        "bbox": {
+          "left": 0.435,
+          "top": 0.718,
+          "right": 0.62,
+          "bottom": 0.735
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "PrescribingMD",
+        "value": "Edwards",
+        "page": 1,
+        "bbox": {
+          "left": 0.64,
+          "top": 0.718,
+          "right": 0.72,
+          "bottom": 0.735
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "PharmacyName",
+        "value": "Walgreens",
+        "page": 1,
+        "bbox": {
+          "left": 0.33,
+          "top": 0.758,
+          "right": 0.425,
+          "bottom": 0.775
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "PharmacyPhone",
+        "value": "555-234-1659",
+        "page": 1,
+        "bbox": {
+          "left": 0.455,
+          "top": 0.758,
+          "right": 0.595,
+          "bottom": 0.775
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "EmergencyContactName",
+        "value": "Lucy Thomas",
+        "page": 1,
+        "bbox": {
+          "left": 0.39,
+          "top": 0.778,
+          "right": 0.495,
+          "bottom": 0.795
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "EmergencyContactPhone",
+        "value": "555-108-9101",
+        "page": 1,
+        "bbox": {
+          "left": 0.515,
+          "top": 0.778,
+          "right": 0.675,
+          "bottom": 0.795
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      },
+      {
+        "name": "SignatureDate",
+        "value": "5/5/26",
+        "page": 1,
+        "bbox": {
+          "left": 0.64,
+          "top": 0.86,
+          "right": 0.77,
+          "bottom": 0.88
+        },
+        "confidence": 0.9,
+        "line_item_id": -1
+      }
+    ],
+    "overall_confidence": 0.9,
+    "page_count": 1
+  },
+  "ocr": null,
+  "lora_used": null,
+  "debug_info": {
+    "system_prompt": "You are a document parsing AI specialized in table and layout-aware extraction for any type of document.\n\nTASK:\n- Extract ONLY fields for which visible text is detected.\n- Try to extract the \"field_name\" from the document deterministically.\n- Extract only clearly visible text.\n- Do NOT invent, assume or calculate values.\n- Stick to the generic <schema> structure.\n- End the output with the exact marker: <<END_EXTR>>\n\nFIELD OBJECT RULE:\n- Every field MUST be emitted as a FieldObject:\n  { \"value\": \"<string>\", \"bbox\": [x1, y1, x2, y2], \"confidence\": \"<string>\" }\n- Do NOT emit primitives, empty objects, nulls, or placeholders.\n- Value must contain at least one alphanumeric character.\n\nFIELD NAME RULE:\n- Field names should use PascalCase formatting.\n- Use generic field names, avoid overly specific ones.\n- Start line item field names with \"LineItems.\".\n\nLINE ITEMS:\n- Each row = EXACTLY ONE JSON object.\n- Rows may contain a subset of line-item fields.\n- If a field is emitted, it MUST be a FieldObject.\n- Do NOT emit missing fields.\n\nBOUNDING BOXES:\n- Integer coordinates only.\n- Normalized to a 0-1000 grid.\n- Format: [x1,y1,x2,y2] (top-left and bottom-right)\n- Boxes must tightly enclose visible text.\n\nCONFIDENCE SCORES:\n- String representation (\"low\"/\"medium\"/\"high\") representing the confidence level of the extracted value.\n\nEMISSION RULE:\n- Only emit a field if visible text is detected.\n- Never emit empty strings or placeholder values.\n\n<schema>\n{\n  \"pages\":[\n    {\n      \"key_info_fields\":{\n        \"<key_info_field_name>\": { \"value\": \"<string>\", \"bbox\": [x1, y1, x2, y2], \"confidence\": \"<string>\" },...\n      },\n      \"line_items\":[\n        {\n          \"<line_item_field_name>\": { \"value\": \"<string>\", \"bbox\": [x1, y1, x2, y2], \"confidence\": \"<string>\" },...\n        },...\n      ]\n    }\n  ]\n}\n</schema>",
+    "user_prompt": "Extract ALL specified fields from this document. Return only the JSON structure with no additional text."
+  },
+  "timings": {
+    "input_processing_ms": 9.484475012868643,
+    "ocr_ms": 0,
+    "autodetect_ms": 18875.398078002036,
+    "prompt_selection_ms": 9.483081987127662,
+    "model_call_ms": 10114.396419026889,
+    "total_ms": 29008.76205402892
+  }
+}

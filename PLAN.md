@@ -1,374 +1,238 @@
-# AutoDocParse — Implementation Plan
+# PDF Golden-Output Test for AutoDocParse
 
 ## Context
 
-The repository at `/home/echon/git/AutoDocParse` is a greenfield project (only `CLAUDE.md` and `.vscode/settings.json` exist). The goal is to build **AutoDocParse**: a self-hosted HTTP service that accepts document uploads (PDFs and images), extracts both typed and handwritten text, detects filled checkboxes and circles, and returns a structured JSON representation of the document. v1 prioritizes a clean, on-prem-friendly architecture with no cloud dependencies — Tesseract + OpenCV do all the heavy lifting.
+Three real form PDFs were added to `tests/fixtures/pdfs/`:
+- `elena_rodriguez_forms.pdf` (4 pages, 406 KB)
+- `marcus_thorne_forms.pdf` (4 pages, 359 KB)
+- `sarah_jenkins_forms.pdf` (4 pages, 331 KB)
 
-### Locked decisions
-- **Stack:** Python 3.11+ with FastAPI.
-- **OCR:** Self-hosted only — `pytesseract` + OpenCV. No cloud APIs, no LLMs.
-- **Processing:** Hybrid — small docs sync, large docs async via FastAPI `BackgroundTasks` + in-memory job registry.
-- **Persistence:** Stateless v1 — no DB, no object storage.
+The user wants a two-phase workflow:
 
----
+1. **Phase A (now):** A test that runs the pipeline over each PDF and writes the resulting JSON to `tests/fixtures/golden/<pdf_stem>.json`. The user then manually edits those JSONs to fix detection errors (wrong text, misclassified checkboxes, missed circles, etc.).
+2. **Phase B (later):** The test is **changed** to read the corrected golden and assert that pipeline output matches it. This locks in OCR/detector regressions.
 
-## 1. Project Layout
-
-Feature-grouped, shallow tree. No premature abstractions.
-
-```
-AutoDocParse/
-├── CLAUDE.md
-├── README.md
-├── pyproject.toml
-├── requirements.txt
-├── requirements-dev.txt
-├── Dockerfile
-├── docker-compose.yml
-├── .dockerignore
-├── .gitignore
-│
-├── app/
-│   ├── main.py                # FastAPI app factory, route registration, lifespan
-│   ├── config.py              # Pydantic Settings — thresholds, limits, Tesseract path
-│   ├── logging_config.py
-│   │
-│   ├── api/
-│   │   ├── routes_parse.py    # POST /parse, POST /parse/async
-│   │   ├── routes_jobs.py     # GET /jobs/{id}
-│   │   ├── routes_health.py   # GET /health
-│   │   └── dependencies.py    # File-size / content-type / page-count guards
-│   │
-│   ├── models/
-│   │   ├── document.py        # Document, Page, Block (text|checkbox|circle), BBox
-│   │   ├── jobs.py            # Job, JobStatus, JobResult
-│   │   └── errors.py
-│   │
-│   ├── services/              # Pure pipeline — no FastAPI deps; unit-testable
-│   │   ├── pipeline.py        # parse_document(bytes, filename, mime, opts) -> Document
-│   │   ├── loader.py          # mime detection, route to PDF/image loader
-│   │   ├── rasterizer.py      # PDF -> list[np.ndarray] @ DPI via PyMuPDF
-│   │   ├── preprocess.py      # deskew, denoise, binarize (OpenCV)
-│   │   ├── ocr.py             # pytesseract.image_to_data wrapper
-│   │   ├── checkbox_detect.py # contour-based rect detection + fill heuristic
-│   │   ├── circle_detect.py   # HoughCircles + fill heuristic
-│   │   └── assemble.py        # merges OCR + checkbox + circle into Document
-│   │
-│   ├── workers/
-│   │   └── job_store.py       # InMemoryJobStore singleton, asyncio.Lock-guarded
-│   │
-│   └── utils/
-│       ├── geometry.py        # BBox math, IoU, suppression
-│       └── image_io.py        # bytes -> np.ndarray helpers
-│
-├── tests/
-│   ├── conftest.py            # Fixtures, TestClient
-│   ├── fixtures/
-│   │   ├── images/            # typed_clean.png, handwritten_note.png,
-│   │   │                      # form_with_checkboxes.png, form_with_circles.png
-│   │   ├── pdfs/              # single_page.pdf, multi_page_5.pdf
-│   │   └── golden/            # *.json expected outputs (with tolerances)
-│   ├── unit/                  # one file per services/ module
-│   └── integration/           # test_parse_sync, test_parse_async, test_health
-│
-└── scripts/
-    └── smoke.sh               # curl invocations against a running uvicorn
-```
-
-Why this shape: `api/` is thin (HTTP only). `services/` is the pure pipeline, callable from sync handlers, BackgroundTasks, or a future CLI. `workers/` owns job lifecycle so v2 can swap in Redis/RQ behind the same interface.
+The user's wording — "we can change the test to verify the outputs" — is explicit that the test will be edited between phases, not switched via a flag. The plan honors that: Phase A ships a generation-only test; Phase B is documented as a small follow-up edit when the user is ready.
 
 ---
 
-## 2. Dependencies
+## File to create
 
-### Runtime (`requirements.txt`)
+`tests/integration/test_pdf_goldens.py`
 
-| Package | Pin | Purpose |
-|---|---|---|
-| `fastapi` | `~=0.115` | HTTP framework |
-| `uvicorn[standard]` | `~=0.30` | ASGI server |
-| `pydantic` | `~=2.7` | Models |
-| `pydantic-settings` | `~=2.3` | Env-driven config |
-| `python-multipart` | `~=0.0.9` | Required by FastAPI `UploadFile` |
-| `pytesseract` | `~=0.3.10` | Tesseract binary wrapper |
-| `opencv-python-headless` | `~=4.10` | Preprocessing + detection (no GUI libs — keeps Docker slim) |
-| `numpy` | `~=1.26` | OpenCV array backbone |
-| `Pillow` | `~=10.3` | Image I/O bridge for Tesseract |
-| `PyMuPDF` | `~=1.24` | PDF rasterization (see decision below) |
-
-### Dev (`requirements-dev.txt`)
-`pytest`, `pytest-asyncio`, `httpx` (TestClient backend), `ruff`, `mypy`.
-
-### Decision — PyMuPDF over pdf2image
-- **One fewer system dep.** PyMuPDF ships MuPDF in the wheel; `pdf2image` requires `poppler-utils` via apt.
-- **Faster.** No subprocess-per-page overhead.
-- **Direct numpy interop.** `page.get_pixmap(dpi=300).samples` → reshape → straight into OpenCV.
-- **AGPL caveat.** Fine for self-hosted internal use. Document in README; fall back to `pdf2image` if redistribution becomes a concern.
-
-### Decision — Tesseract for OCR, honest about handwriting
-- Use `pytesseract.image_to_data(img, output_type=Output.DICT, config="--psm 6")` to get per-word `text`, `left/top/width/height`, `conf`, and `block_num/par_num/line_num/word_num` for grouping.
-- Group rows into lines/blocks by `(block_num, par_num, line_num)`; union bboxes.
-- **Handwriting:** Tesseract LSTM is trained on printed text — handwriting accuracy is mediocre. v1 runs the same pass on everything, surfaces per-word `confidence`, and documents the limitation. No separate handwriting branch.
-
-### Decision — FastAPI `BackgroundTasks` over Celery/RQ
-A real broker would be architecturally inconsistent with the chosen in-memory job store (worker would need shared memory anyway). `BackgroundTasks` runs in-process, mutates the job store directly, zero infra. Wrap pipeline calls in `asyncio.to_thread(...)` so CPU-bound OCR doesn't block the event loop. A small `ThreadPoolExecutor` (e.g., `max_workers=2`) bounds concurrent work.
-
-### System dependencies
-- `tesseract-ocr`, `tesseract-ocr-eng` (apt).
-- *No poppler needed* (PyMuPDF chosen).
-- `libgl1` *not* needed (we use `opencv-python-headless`).
+This is the only new file. No production code changes.
 
 ---
 
-## 3. API Surface
+## Phase A — generation (this PR)
 
-### `GET /health`
-`200 {"status": "ok", "tesseract_version": "5.x.x"}`. Tesseract version fetched at startup via `pytesseract.get_tesseract_version()`; missing binary → fail fast.
+### Behavior
+- Parametrize over every PDF in `tests/fixtures/pdfs/*.pdf` (auto-discovery, so future PDFs are picked up without editing the test).
+- For each PDF:
+  1. Read bytes.
+  2. Call `app.services.pipeline.parse_document(content, filename, "application/pdf")` — direct, no HTTP layer.
+  3. Convert the returned `Document` to a dict via `doc.model_dump(mode="json")`.
+  4. Strip volatile fields from `meta` so re-runs are diff-free: drop `processing_ms` and `tesseract_version`, keep `pipeline_version`.
+  5. Write to `tests/fixtures/golden/<pdf_stem>.json` with `json.dumps(..., indent=2, sort_keys=False, ensure_ascii=False)`.
+- Skip the whole module if Tesseract isn't installed (the pipeline calls `pytesseract.get_tesseract_version()` and would error). Use `pytest.importorskip` plus a try/except probe at module import time.
 
-### `POST /parse` — sync
-- **Request:** `multipart/form-data` with field `file`. Optional form fields: `dpi` (default 300), `languages` (csv, default `eng`).
-- **Validation (`api/dependencies.py`):**
-  - `content-type` ∈ `{application/pdf, image/png, image/jpeg, image/tiff}`.
-  - File size ≤ `MAX_SYNC_SIZE_MB` (default 10).
-  - If PDF, `fitz.open(stream=...).page_count` ≤ `MAX_SYNC_PAGES` (default 5). O(1), no rasterization.
-  - Exceeded → `413` with `{"error": "...", "use": "POST /parse/async"}`.
-- **Response:** `200` + `Document` JSON (schema below).
+### Why direct call, not the HTTP API
+- These 4-page PDFs would technically clear the current sync gate (`max_sync_pages=5`, `max_sync_size_mb=10`), but going through `TestClient` adds setup with no benefit for golden generation.
+- Direct invocation also makes the test runnable as a standalone script later if the user wants.
 
-### `POST /parse/async`
-- Same upload shape, no upper limit in v1 (documented).
-- Creates a `Job`, enqueues via `BackgroundTasks.add_task(...)`, returns `202 {"job_id", "status": "pending", "status_url": "/jobs/{id}"}`.
+### Why auto-discovery
+- The user can drop additional form PDFs into `tests/fixtures/pdfs/` and the test picks them up. Saves edits on the next iteration.
 
-### `GET /jobs/{job_id}`
-- Pending/running → `200` with `status`, timestamps.
-- Succeeded → `200` with `result: <Document>`.
-- Failed → `200` with `status: "failed"` and `error` envelope (200 because the lookup succeeded; the job didn't).
-- Unknown id → `404`.
+### Skeleton
 
-### Document JSON schema (Pydantic discriminated union on `type`)
+```python
+# tests/integration/test_pdf_goldens.py
+import json
+from pathlib import Path
 
-```jsonc
-{
-  "source": {"filename": "form.pdf", "mime_type": "application/pdf", "page_count": 2},
-  "pages": [
-    {
-      "page_number": 1,
-      "width": 2480,                    // pixels at chosen DPI
-      "height": 3508,
-      "blocks": [
-        {
-          "type": "text",
-          "bbox": [x, y, w, h],
-          "content": "Patient Name: John Doe",
-          "confidence": 92.4,           // 0-100, from Tesseract
-          "language": "eng",
-          "lines": [ /* optional line-level breakdown */ ]
-        },
-        {
-          "type": "checkbox",
-          "bbox": [x, y, w, h],
-          "checked": true,
-          "fill_ratio": 0.42,           // dark-pixel proportion inside box
-          "confidence": 0.88            // geometric detector confidence
-        },
-        {
-          "type": "circle",
-          "bbox": [x, y, w, h],
-          "center": [cx, cy],
-          "radius": 14,
-          "checked": false,
-          "fill_ratio": 0.05,
-          "confidence": 0.79
-        }
-      ]
-    }
-  ],
-  "meta": {"processing_ms": 1842, "tesseract_version": "5.x.x", "pipeline_version": "1.0.0"}
-}
+import pytest
+
+PDF_DIR = Path(__file__).parent.parent / "fixtures" / "pdfs"
+GOLDEN_DIR = Path(__file__).parent.parent / "fixtures" / "golden"
+PDFS = sorted(PDF_DIR.glob("*.pdf"))
+
+try:
+    import pytesseract
+    pytesseract.get_tesseract_version()
+    TESSERACT_AVAILABLE = True
+except Exception:
+    TESSERACT_AVAILABLE = False
+
+pytestmark = pytest.mark.skipif(
+    not TESSERACT_AVAILABLE,
+    reason="Tesseract not installed; install tesseract-ocr to generate goldens",
+)
+
+
+def _strip_volatile(doc_dict: dict) -> dict:
+    """Remove timing- and env-dependent fields so re-runs produce stable JSON."""
+    meta = doc_dict.get("meta", {})
+    meta.pop("processing_ms", None)
+    meta.pop("tesseract_version", None)
+    return doc_dict
+
+
+@pytest.mark.parametrize("pdf_path", PDFS, ids=lambda p: p.stem)
+def test_generate_golden_for_pdf(pdf_path: Path) -> None:
+    from app.services.pipeline import parse_document
+
+    content = pdf_path.read_bytes()
+    doc = parse_document(content, pdf_path.name, "application/pdf")
+
+    payload = _strip_volatile(doc.model_dump(mode="json"))
+
+    GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = GOLDEN_DIR / f"{pdf_path.stem}.json"
+    out_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=False, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    assert out_path.exists()
+    assert out_path.stat().st_size > 0
 ```
 
-`Literal["text"|"checkbox"|"circle"]` discriminator gives clean OpenAPI docs.
-
 ---
 
-## 4. Pipeline Stages
+## Phase B — verification (future edit, do NOT ship yet)
 
-Single entry point: `services.pipeline.parse_document(content, filename, mime, opts) -> Document`. Pure function (no I/O beyond given bytes). Easy to unit test.
+When the user has finished hand-correcting the golden JSONs, replace the body of `test_generate_golden_for_pdf` with a verify version. The skeleton:
 
-| # | Stage | Module | Input → Output | Writes |
-|---|---|---|---|---|
-| 1 | Load | `loader.py` | bytes + mime → `LoadedDoc` | `source.{filename,mime_type,page_count}` |
-| 2 | Rasterize | `rasterizer.py` | LoadedDoc → `list[np.ndarray]` @ DPI | per-page `{page_number,width,height}` |
-| 3 | Preprocess | `preprocess.py` | page array → `gray`, `binary`, `deskew_angle`, original | (internal) |
-| 4 | OCR | `ocr.py` | preprocessed page → `list[TextBlock]` | `pages[i].blocks += text_blocks` |
-| 5 | Checkbox detect | `checkbox_detect.py` | preprocessed + text blocks (for IoU suppression) → `list[CheckboxBlock]` | `pages[i].blocks += checkbox_blocks` |
-| 6 | Circle detect | `circle_detect.py` | preprocessed + text blocks → `list[CircleBlock]` | `pages[i].blocks += circle_blocks` |
-| 7 | Assemble | `assemble.py` | per-page blocks + source meta → `Document` | full doc + `meta.processing_ms` |
+```python
+@pytest.mark.parametrize("pdf_path", PDFS, ids=lambda p: p.stem)
+def test_pdf_matches_golden(pdf_path: Path) -> None:
+    from app.services.pipeline import parse_document
 
-Stages 4–6 are independent per page → parallelizable later. v1 runs sequentially for predictability. Cross-stage IoU suppression (in `utils/geometry.py`) prevents checkbox/circle detectors from firing on text glyphs like "O" or "□".
+    golden_path = GOLDEN_DIR / f"{pdf_path.stem}.json"
+    assert golden_path.exists(), f"Missing golden: {golden_path}"
+    expected = json.loads(golden_path.read_text(encoding="utf-8"))
 
----
+    content = pdf_path.read_bytes()
+    doc = parse_document(content, pdf_path.name, "application/pdf")
+    actual = _strip_volatile(doc.model_dump(mode="json"))
 
-## 5. Checkbox & Circle Detection
-
-All detection runs on the preprocessed binary image (ink = white/255, background = black/0). Preprocess does:
-- Grayscale → `cv2.fastNlMeansDenoising(gray, h=10)` (or median blur).
-- `cv2.adaptiveThreshold(..., ADAPTIVE_THRESH_GAUSSIAN_C, THRESH_BINARY_INV, blockSize=25, C=10)`.
-- Deskew via `cv2.minAreaRect` on largest text contour OR Hough lines; rotate with `cv2.warpAffine` when `|angle| ≥ 0.5°`.
-
-### Checkbox detection
-1. `cv2.findContours(binary, RETR_LIST, CHAIN_APPROX_SIMPLE)`.
-2. `cv2.approxPolyDP(c, epsilon=0.04 * arcLength, closed=True)` → keep 4-vertex polygons.
-3. Filter:
-   - Aspect ratio `0.8 ≤ w/h ≤ 1.25`.
-   - Size `10 ≤ min(w,h) ≤ 60` px at 300 DPI (≈ 3–20 mm). Configurable.
-   - Solidity `contour_area / bounding_rect_area > 0.85`.
-   - IoU with any text block ≤ 0.3.
-4. **Filled-state heuristic:** extract ROI minus a 2-px border inset → `fill_ratio = nonzero / total`. `checked = fill_ratio > FILL_THRESHOLD` (default `0.18`, tune on fixtures). Always emit `fill_ratio` so callers can re-threshold.
-5. **Detector confidence:** weighted blend of squareness, solidity, border cleanliness → 0–1.
-
-### Circle / radio-bubble detection
-1. `gray_blurred = cv2.medianBlur(gray, 5)`.
-2. `cv2.HoughCircles(gray_blurred, cv2.HOUGH_GRADIENT, dp=1.2, minDist=20, param1=100, param2=30, minRadius=6, maxRadius=25)`. `param2` is the most-sensitive knob — tune on fixtures.
-3. Drop circles overlapping text (IoU > 0.3) or concentric with a detected checkbox (center within `r` px).
-4. **Filled-state heuristic:** circular mask at `r-2` (excludes the outline) → `fill_ratio = (binary & mask).count / mask.area`. Same `FILL_THRESHOLD` default.
-5. **Detector confidence:** sample 36 points on the predicted circle; fraction landing on `cv2.Canny` edges → 0–1.
-
-### Tunables in `config.py` (env-overrideable via Pydantic Settings)
-`CHECKBOX_MIN_PX`, `CHECKBOX_MAX_PX`, `CHECKBOX_ASPECT_TOLERANCE`, `CIRCLE_MIN_RADIUS`, `CIRCLE_MAX_RADIUS`, `FILL_RATIO_THRESHOLD`, `TEXT_IOU_SUPPRESSION`.
-
----
-
-## 6. Sync vs Async Threshold
-
-In `api/dependencies.py`, route to `/parse` only if **all** of:
-- File size ≤ **10 MB**.
-- If PDF: page count ≤ **5** (read O(1) via `fitz`).
-- Image: trivially 1 page.
-
-Otherwise `413` with `{"error": "Document too large for sync processing", "use": "POST /parse/async"}`.
-
-### In-memory job store (`workers/job_store.py`)
-- Module-level `JOBS: dict[str, Job]` + `asyncio.Lock`.
-- API: `create`, `mark_running`, `mark_succeeded`, `mark_failed`, `get`.
-- Optional TTL purge task started in FastAPI `lifespan` to bound memory.
-
-### Limitations (documented in README + the 202 response body)
-- Jobs lost on restart.
-- Single-process only — run uvicorn with `--workers 1`.
-- No result download after restart.
-
----
-
-## 7. Testing Strategy (pytest)
-
-### Unit — per pipeline stage
-- `test_preprocess.py`: synthetic rotated image → deskew residual < 0.5°; noisy image → PSNR improves.
-- `test_ocr.py`: `typed_clean.png` → exact text match, avg conf > 80. `handwritten_note.png` → assert *only* that some words come back and structure is valid (no correctness assertions — too brittle).
-- `test_checkbox_detect.py`: load `form_with_checkboxes.png` with hand-labeled ground truth → assert count + per-checkbox checked state. Tolerate ±2 px bbox.
-- `test_circle_detect.py`: same with `form_with_circles.png`.
-- `test_assemble.py`: synthetic block lists → assert ordering rules and that IoU suppression removed expected overlaps.
-
-### Integration — FastAPI `TestClient`
-- `test_parse_sync.py`: POST small PDF → 200 + diff against golden (with tolerances).
-- `test_parse_async.py`: POST 6-page PDF → 202 + `job_id`; poll until `succeeded`; diff against golden.
-- `test_health.py`: 200 + Tesseract version present.
-- Negative: `.txt` → 415; oversize PDF → 413 with `use` hint.
-
-### Golden fixtures
-Custom diff: ±2 px on bbox, ±5 on text confidence, exact match on text content (we control the fixture). One regenerate helper (`pytest --update-goldens`) for deliberate updates.
-
-### What we don't test
-- Handwriting correctness (engine-version-sensitive).
-- Exact processing time (CI flakiness).
-
----
-
-## 8. Verification
-
-### Local (host install)
+    assert actual == expected
 ```
+
+The function name change (`test_generate_golden_for_pdf` → `test_pdf_matches_golden`) signals the mode flip clearly in test reports.
+
+Phase B is intentionally a strict equality check for v1. If that proves brittle (OCR confidences shifting between Tesseract patch versions, bbox jitter), the user can loosen it later with a tolerance-aware diff — but only after they see real flakes; premature tolerance hides regressions.
+
+---
+
+## Critical files
+
+- **`tests/integration/test_pdf_goldens.py`** — new, the only file created in Phase A.
+- **`tests/fixtures/golden/`** — populated by the first run; the user edits files here manually.
+- Reused (no edits):
+  - `app/services/pipeline.py:17` — `parse_document` entry point
+  - `app/models/document.py` — `Document.model_dump(mode="json")` for serialization
+
+---
+
+## Verification
+
+```bash
+# 1. Install Tesseract (one-time)
 sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-uvicorn app.main:app --reload --port 8000 --workers 1
+
+# 2. Run the new test (auto-skips if Tesseract missing)
+source .venv/bin/activate
+pytest tests/integration/test_pdf_goldens.py -v
+
+# 3. Inspect generated goldens
+ls tests/fixtures/golden/
+head -50 tests/fixtures/golden/elena_rodriguez_forms.json
+
+# 4. Other tests still pass
+pytest -v
 ```
 
-Smoke (also in `scripts/smoke.sh`):
-```
-curl -s http://localhost:8000/health | jq
-
-curl -s -X POST http://localhost:8000/parse \
-  -F "file=@tests/fixtures/images/form_with_checkboxes.png" | jq '.pages[0].blocks | length'
-
-curl -s -X POST http://localhost:8000/parse \
-  -F "file=@tests/fixtures/pdfs/single_page.pdf" | jq '.pages[0].blocks[0]'
-
-JOB=$(curl -s -X POST http://localhost:8000/parse/async \
-       -F "file=@tests/fixtures/pdfs/multi_page_5.pdf" | jq -r .job_id)
-curl -s http://localhost:8000/jobs/$JOB | jq '.status'   # poll until "succeeded"
-curl -s http://localhost:8000/jobs/$JOB | jq '.result.pages | length'
-
-# Negative: oversize sync should 413
-curl -s -X POST http://localhost:8000/parse \
-  -F "file=@tests/fixtures/pdfs/multi_page_5.pdf" -w "\n%{http_code}\n"
-```
-
-Tests: `pytest -q`.
-
-### Docker (recommended for OCR reproducibility)
-
-```dockerfile
-FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        tesseract-ocr tesseract-ocr-eng \
-    && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY app ./app
-EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
-```
-
-`docker build -t autodocparse . && docker run --rm -p 8000:8000 autodocparse`, then re-run the smoke tests. CI runs `pytest` inside the same image so Tesseract version matches across dev/CI/prod.
+Expected after step 2: three new files in `tests/fixtures/golden/`, one per PDF, each containing the full `Document` JSON minus the two volatile `meta` fields. Each parametrized test case passes (writing is the only success criterion in Phase A).
 
 ---
 
-## 9. Known Limitations (document in README)
+## Notes
 
-1. **Handwriting accuracy is mediocre** — Tesseract LSTM is printed-text-first. v1 surfaces per-word `confidence` instead of hiding it. Production handwriting would require swapping `ocr.py` for TrOCR / PaddleOCR-handwritten — designed-for but not built in v1.
-2. **In-memory job store doesn't survive restart** and is incompatible with `--workers > 1`. The `JobStore` interface is intentionally narrow so v2 can drop in Redis/RQ.
-3. **No auth / no rate limiting / no per-tenant quotas.** v1 is for trusted/internal deployment. Plug points: a FastAPI dependency for API keys, `slowapi` middleware for rate limits.
-4. **Detectors are heuristic, not ML.** Unusual scans (very low DPI, heavy artifacts, non-rectangular hand-drawn checkboxes) degrade detection. Tunables in `config.py` are the escape hatch.
-5. **PyMuPDF is AGPL.** Fine for self-hosted internal use. Reconsider if AutoDocParse is ever bundled into a redistributed product (fallback: `pdf2image` + poppler).
-6. **CPU-bound, blocking OCR.** Even with `asyncio.to_thread`, throughput is bounded by single-threaded Tesseract; concurrency capped by a small `ThreadPoolExecutor`. Horizontal scaling requires real queue + workers (v2).
-7. **Languages limited to installed Tesseract packs.** Default Docker image ships `eng` only; README documents how to add more.
+- **`.gitignore`** — goldens are intended to be checked in (they're the assertion target in Phase B). No `.gitignore` change needed.
+- **Tesseract dependency** — the module-level skip keeps `pytest` green in environments without Tesseract (e.g., the current dev box). Once Tesseract is installed and the goldens are committed, Phase B will run and gate regressions on every CI run that has Tesseract.
+- **Re-running Phase A** — running the test again overwrites the golden files. If the user has manually edited goldens and re-runs Phase A by mistake, their edits are lost. Mention in the test docstring; not worth a guard rail in v1.
+- **Page count vs sync limit** — all three PDFs are 4 pages, which clears `max_sync_pages=5`. Direct `parse_document` calls bypass that gate entirely, so no concern.
 
 ---
 
-## 10. Implementation Sequencing (suggested PRs)
+# Hybrid Key-Value Form Extraction — `POST /extract`
 
-Each step ends with a green test suite and a usable API surface.
+## Context
 
-1. **Scaffold** — `pyproject.toml`, project tree, `main.py` with just `/health`, Dockerfile. Container builds; `/health` returns Tesseract version.
-2. **Image pipeline** — `loader.py` + `rasterizer.py` (image branch only) + `preprocess.py` with unit tests on image fixtures.
-3. **OCR + sync API for images** — `ocr.py`, `pipeline.py`, `POST /parse` (image-only). Golden-test a typed image end-to-end.
-4. **PDF support** — extend rasterizer via PyMuPDF; add page-count + size guards. Golden-test a small PDF.
-5. **Detectors** — `checkbox_detect.py` + `circle_detect.py` with their fixtures; wire into pipeline + IoU suppression.
-6. **Async path** — `workers/job_store.py`, `POST /parse/async`, `GET /jobs/{id}` via `BackgroundTasks`. Integration test the polling flow.
-7. **Harden** — error envelope, request guards, structured logging, README + `scripts/smoke.sh`.
+The block-level `/parse` output cannot produce semantic key-value results for handwritten
+forms — Tesseract's handwriting reads are unusable (see the goldens: `VOO~ 20- }007` for an
+SSN). The target output shape is `form_p1.json` (repo root): typed field label → PascalCase
+`name`, handwritten answer → `value`, with normalized 0-1 bboxes and per-field confidence.
 
----
+**Constraint:** the forms contain PHI, so any cloud service in the pipeline must be
+HIPAA-eligible (BAA-covered). This ruled out self-serve consumer APIs and drove the
+Bedrock choice for the fallback leg.
 
-## Critical Files (to be created)
+## Architecture
 
-- `app/services/pipeline.py` — orchestration entry point
-- `app/services/ocr.py` — Tesseract integration
-- `app/services/checkbox_detect.py` — checkbox heuristics
-- `app/services/circle_detect.py` — circle heuristics
-- `app/services/preprocess.py` — deskew/denoise/binarize
-- `app/api/routes_parse.py` — `/parse` + `/parse/async`
-- `app/api/dependencies.py` — sync/async routing guards
-- `app/workers/job_store.py` — in-memory job registry
-- `app/models/document.py` — discriminated-union block schema
-- `Dockerfile` — tesseract + python-slim
+Hybrid two-leg extraction, decided per page:
+
+1. **Local leg** — Ollama running `qwen2.5vl:3b` (fits a 4GB GPU; host/model configurable
+   via `OLLAMA_HOST` / `OLLAMA_MODEL`). PHI stays on-box for every page this leg handles.
+2. **Cloud fallback** — Claude Sonnet 4.6 via **AWS Bedrock** (`anthropic.claude-sonnet-4-6`,
+   ~$0.037/page, HIPAA-eligible under the free AWS BAA). Client: `AnthropicBedrockMantle`
+   from the `anthropic` SDK; auth via the standard AWS credential chain; enabled iff
+   `BEDROCK_REGION` is set.
+
+**Escalation policy (per page):** escalate when the local leg errors, returns unparseable
+JSON, or its page score `< extract_confidence_threshold` (default 0.6). Page score =
+`mean(field confidences) × fraction of raw bboxes that were sane` (0.0 on parse failure or
+zero fields). If the fallback is unconfigured, keep local results and record
+`escalation_skipped: no_fallback_configured` in `debug_info.pages`; only error (502) when
+the local leg hard-failed on every page and no fallback exists.
+
+Both legs share one prompt and one JSON schema (`app/services/vlm_prompt.py`) — the schema
+is passed as Ollama's `format` parameter and as Claude structured outputs
+(`output_config.format.json_schema`; no numeric min/max constraints — values are clamped
+in `parse_page_payload`).
+
+## Modules
+
+| File | Role |
+|---|---|
+| `app/models/extraction.py` | `ExtractResult` — mirrors `form_p1.json` (`doc_type`, `model_used`, `extraction.fields[]`, `ocr: null`, `lora_used: null`, `debug_info`, `timings`) |
+| `app/services/vlm_prompt.py` | Shared prompt + `FIELDS_SCHEMA` + `parse_page_payload` (parse, clamp, PascalCase, page score) |
+| `app/services/vlm_local.py` | Ollama client (plain httpx) |
+| `app/services/vlm_claude.py` | Bedrock client (refusal + error handling) |
+| `app/services/field_extractor.py` | Orchestrator: load → rasterize (200 DPI) → PNG base64 (downscaled to 1568px long edge) → per-page two-leg → assemble |
+| `app/api/routes_extract.py` | `POST /extract` (sync, page-capped) + `POST /extract/async` (job store) |
+
+`model_used` reports provenance: `"qwen2.5vl:3b"` or `"qwen2.5vl:3b+anthropic.claude-sonnet-4-6"`
+when any page was served by the fallback. `timings` are real `perf_counter` measurements
+(`input_processing_ms`, `local_model_ms`, `fallback_model_ms`, `model_call_ms`, `total_ms`).
+
+## Config (env-overridable)
+
+`ollama_host`, `ollama_model`, `ollama_timeout_s`, `bedrock_model`, `bedrock_region`,
+`extract_confidence_threshold`, `extract_max_pages`, `extract_dpi`, `vlm_image_max_long_edge`.
+
+## Operational prerequisites
+
+- Local leg: `ollama serve` + `ollama pull qwen2.5vl:3b` (~3.2GB).
+- Fallback leg: AWS credentials + `BEDROCK_REGION`, Bedrock model access enabled for
+  Anthropic models, and (for HIPAA) the AWS BAA accepted in AWS Artifact.
+
+## Testing
+
+- Unit: both clients mocked (`httpx.MockTransport` for Ollama, stubbed
+  `AnthropicBedrockMantle` for Bedrock); parser/scoring edge cases; orchestrator
+  escalation paths.
+- Integration: API-shape tests with the extractor monkeypatched; Phase-A golden generation
+  (`tests/integration/test_extract_goldens.py`) skipped unless Ollama is reachable;
+  Bedrock live test gated on AWS credentials.
